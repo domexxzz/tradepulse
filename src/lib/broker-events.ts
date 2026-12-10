@@ -8,7 +8,7 @@ import { BROKERS, DEFAULT_BROKER, TRADING_ACCOUNT_RE } from "@/config/brokers";
  * เหตุการณ์จากโบรก (สมัคร / ฝาก / ถอน) — หลักฐานประกอบการอนุมัติคำขอรับสิทธิ์ผ่าน Wisdom
  *
  * Wisdom ไม่มี API ให้เชื่อม (ถามแล้ว 27 ก.ย. 2569) ช่องทางที่ได้คืออีเมลแจ้งเตือน
- * ที่เข้ากล่อง QVXofficial09 + พาร์ตเนอร์บันทึกเองจากหลังบ้านโบรก
+ * ที่เข้ากล่อง notposukan09 + พาร์ตเนอร์บันทึกเองจากหลังบ้านโบรก
  *
  * อีเมลจริงของ Wisdom (เห็นครั้งแรก 30 ก.ย. 2569) มี 3 แบบ ใช้ป้ายไทยกับโคลอนตัวเต็ม "："
  *   "ผู้ใช้ใหม่ลงทะเบียนเรียบร้อยแล้ว"  ชื่อ：… — สมัครผู้ใช้ ยังไม่มีบัญชีเทรด
@@ -90,6 +90,19 @@ const num = (s: string) => {
 function trimQuoted(text: string): string {
   const cut = text.search(/^\s*(--\s*$|On .+ wrote:|-{5,}\s*Original Message)/m);
   return cut > 0 ? text.slice(0, cut) : text;
+}
+
+/**
+ * อีเมลความปลอดภัยของบัญชี CRM ที่ Wisdom (รหัสยืนยัน / OTP / รหัสผ่าน) — ไม่ใช่เหตุการณ์ของลูกค้า
+ *
+ * กล่อง notposukan09 ผูกกับบัญชี CRM ด้วย อีเมลพวกนี้จึงมาปนกับอีเมลแจ้งเตือนลูกค้า
+ * ห้ามเก็บ: rawText จะพารหัสไปโชว์ให้แอดมินทุกคนเห็น และตัวเลขในรหัสถูกเดาเป็นเลขบัญชีเทรด
+ * ดูแค่หัวข้อ — อีเมลแจ้งเตือนลูกค้าทั้ง 4 แบบไม่มีคำพวกนี้ในหัวข้อ (เทสต์คุมไว้)
+ */
+const ACCOUNT_SECURITY = /รหัสยืนยัน|รหัสผ่าน|\bOTP\b|\bverif(y|ication)\b|\bpassword\b|\bpasscode\b/i;
+
+export function isAccountSecurityEmail(subject: string): boolean {
+  return ACCOUNT_SECURITY.test(subject || "");
 }
 
 export function classify(subject: string, body: string): BrokerEventType {

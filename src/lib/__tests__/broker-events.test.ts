@@ -2,7 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-const { parseBrokerEmail, classify, checkEvidence, compareNames } = await import("@/lib/broker-events");
+const { parseBrokerEmail, classify, checkEvidence, compareNames, isAccountSecurityEmail } = await import(
+  "@/lib/broker-events"
+);
 
 const AT = new Date("2026-09-27T10:00:00Z");
 const parse = (subject: string, body: string) => parseBrokerEmail({ subject, body, receivedAt: AT });
@@ -27,6 +29,43 @@ describe("แยกชนิดเหตุการณ์", () => {
 
   it("แยกไม่ออก = UNKNOWN ไม่เดา", () => {
     expect(classify("Monthly newsletter", "Hello trader")).toBe("UNKNOWN");
+  });
+});
+
+/**
+ * กล่อง notposukan09 (ใช้ตั้งแต่ 3 ธ.ค. 2569) ผูกกับบัญชี CRM ของ Wisdom ด้วย
+ * เลยได้อีเมลรหัสยืนยัน / เปลี่ยนรหัสผ่านจาก Wisdom มาปนกับอีเมลแจ้งเตือนลูกค้า
+ * 10 ธ.ค. 2569 สองฉบับหลุดเข้าเว็บเป็น UNKNOWN — รหัส OTP ถูกอ่านเป็นเลขบัญชี (434877)
+ * และตัวรหัสไปค้างใน rawText ให้แอดมินทุกคนเห็น
+ */
+describe("อีเมลความปลอดภัยของบัญชี CRM — ไม่ใช่เหตุการณ์ลูกค้า", () => {
+  it("จับหัวข้อรหัสยืนยัน / รหัสผ่าน ได้", () => {
+    for (const s of [
+      "รหัสยืนยัน",
+      "เปลี่ยนรหัสผ่านบัญชี CRM สำเร็จ",
+      "รีเซ็ตรหัสผ่าน",
+      "รหัส OTP ของคุณ",
+      "Verification Code",
+      "Your OTP",
+      "Password changed successfully",
+      "Reset your password",
+    ]) {
+      expect(isAccountSecurityEmail(s), s).toBe(true);
+    }
+  });
+
+  it("อีเมลแจ้งเตือนลูกค้าจริงของ Wisdom ต้องไม่โดนกรอง", () => {
+    for (const s of [
+      "ผู้ใช้ใหม่ลงทะเบียนเรียบร้อยแล้ว",
+      "บัญชีธุรกรรมล่างสำเร็จแล้ว",
+      "ผู้ใต้บังคับบัญชาฝากเงินสำเร็จ",
+      "ผู้ใช้ที่อยู่ใต้บังคับบัญชายื่นคำขอถอนเงิน",
+      "New Client Registration",
+      "Deposit Confirmation",
+      "",
+    ]) {
+      expect(isAccountSecurityEmail(s), s).toBe(false);
+    }
   });
 });
 
