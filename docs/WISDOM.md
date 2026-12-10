@@ -82,9 +82,14 @@ Wisdom **ไม่มี API** ให้เชื่อม (ถามแล้�
 
 ## อีเมลแจ้งเตือนจากโบรก (บอทอ่านเมล)
 
-`scripts/broker/mailbot.py` อ่านกล่อง **QVXofficial09@gmail.com** แล้ว POST อีเมลจาก Wisdom เข้า `/api/broker/email`
+`scripts/broker/mailbot.py` อ่านกล่อง **notposukan09@gmail.com** แล้ว POST อีเมลจาก Wisdom เข้า `/api/broker/email`
 รันอยู่บน **คอมเฟิร์ส** ที่ `C:\QVXMail` — ย้ายมาจากคอมเบสเมื่อ 30 ก.ย. 2569
 (ของเดิมบนคอมเบส `C:\QVXAI\mailbot.py` เลิกใช้แล้ว ไม่เคยได้รัน อย่าเปิดคู่กัน)
+
+> **เปลี่ยนกล่องเมื่อ 3 ธ.ค. 2569** — จาก `QVXofficial09@gmail.com` เป็น `notposukan09@gmail.com`
+> แก้แค่ `IMAP_USER` + รหัสแอปใน `C:\QVXMail\mail.env` — **ไม่ต้องลบ `mailbot.state.json`**
+> เพราะ state จำชื่อกล่องไว้ในคีย์ `mailbox` พอเปลี่ยนบัญชีมันรู้เองว่าใช้ไม่ได้ แล้วย้อนอ่าน 7 วันใหม่ (เว็บกันซ้ำด้วย Message-ID อยู่แล้ว)
+> อีเมล Wisdom ที่ค้างในกล่องเก่าเกิน 7 วัน จะไม่มีใครอ่าน — ต้องกด "บันทึกจากหลังบ้านโบรก" เอง
 
 - บอท**ไม่ตัดสินอะไรเลย** ส่งอีเมลดิบให้เว็บอ่าน — ตรรกะอยู่ที่ `src/lib/broker-events.ts` ที่มีเทสต์คุม
   แก้ pattern แล้วไม่ต้องขึ้นเครื่องใหม่
@@ -127,7 +132,7 @@ Wisdom **ไม่มี API** ให้เชื่อม (ถามแล้�
 | อะไร | อยู่ไหน |
 |---|---|
 | ตัวบอท | `C:\QVXMail\mailbot.py` — ก๊อปจาก `scripts/broker/` |
-| ค่าตั้ง | `C:\QVXMail\mail.env` — `IMAP_USER=QVXofficial09@gmail.com` · `SENDER_FILTER=wisdom` · `BROKER_MAIL_SECRET` ตรงกับบน Vercel |
+| ค่าตั้ง | `C:\QVXMail\mail.env` — `IMAP_USER=notposukan09@gmail.com` · `SENDER_FILTER=wisdom` · `BROKER_MAIL_SECRET` ตรงกับบน Vercel |
 | ตัวเฝ้า | งานตั้งเวลา `QVXMailbot` ทุก 10 นาที → `mailbot-watchdog.ps1` ไม่เจอบอทก็เปิดให้ · ยังไม่มีรหัสแอปก็รอเฉย ๆ |
 | log | `mailbot.log` (บอท) · `watchdog.log` (ตัวเฝ้า) |
 | ตำแหน่งที่อ่านถึง | `mailbot.state.json` — ลบทิ้ง = รอบหน้าย้อนอ่าน 7 วันใหม่ (เว็บกันซ้ำให้อยู่แล้ว) |

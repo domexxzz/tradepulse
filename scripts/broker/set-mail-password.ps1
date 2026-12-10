@@ -5,13 +5,35 @@
 #   ssh -t oneye@100.107.33.82 "powershell -NoProfile -ExecutionPolicy Bypass -File C:\QVXMail\set-mail-password.ps1"
 # หรือนั่งหน้าเครื่อง / RustDesk: คลิกขวาไฟล์นี้ > Run with PowerShell
 #
+# เปลี่ยนกล่องด้วย -User — เขียน IMAP_USER ใหม่แล้วขอรหัสแอปของกล่องนั้นต่อ:
+#   ... -File C:\QVXMail\set-mail-password.ps1 -User notposukan09@gmail.com
+# รหัสเก่าใช้กับกล่องใหม่ไม่ได้ จุดนี้จึงเขียนสองอย่างในรอบเดียว ไม่เปิดช่องให้สลับค้างครึ่งทาง
+#
 # ข้อความเป็นภาษาอังกฤษล้วนตั้งใจ — คอนโซลเครื่องนี้เป็น cp874 ภาษาไทยผ่าน SSH แล้วเพี้ยน
+
+param([string]$User)
 
 $dir = 'C:\QVXMail'
 $envFile = Join-Path $dir 'mail.env'
 if (-not (Test-Path $envFile)) { Write-Host "Not found: $envFile"; exit 1 }
 
-$secure = Read-Host -AsSecureString 'Gmail app password for the mailbot (16 letters, spaces are fine)'
+# เห็นกล่องที่กำลังจะตั้งก่อนพิมพ์รหัส — กันใส่รหัสกล่องหนึ่งลงอีกกล่อง
+if ($User) {
+  if ($User -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
+    Write-Host "That is not an email address: $User. Nothing was saved."
+    exit 1
+  }
+  $keep = @(Get-Content $envFile -Encoding UTF8 | Where-Object { $_ -notmatch '^\s*IMAP_USER\s*=' })
+  [IO.File]::WriteAllLines($envFile, [string[]]($keep + "IMAP_USER=$User"), (New-Object Text.UTF8Encoding $false))
+}
+
+$current = (Get-Content $envFile -Encoding UTF8 | Where-Object { $_ -match '^\s*IMAP_USER\s*=' } | Select-Object -Last 1)
+$current = ($current -replace '^\s*IMAP_USER\s*=', '').Trim()
+if (-not $current) { Write-Host 'No IMAP_USER in mail.env. Pass -User <mailbox> and run again.'; exit 1 }
+Write-Host "Mailbox: $current"
+Write-Host ''
+
+$secure = Read-Host -AsSecureString "Gmail app password for $current (16 letters, spaces are fine)"
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 $plain = $plain -replace '\s', ''
