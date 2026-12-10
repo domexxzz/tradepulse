@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual, createHash } from "crypto";
 import { z } from "zod";
-import { parseBrokerEmail, recordEmailEvent } from "@/lib/broker-events";
+import { isAccountSecurityEmail, parseBrokerEmail, recordEmailEvent } from "@/lib/broker-events";
 import { sendAdminAlert } from "@/lib/telegram";
 import { autoApproveBrokerApplications } from "@/lib/broker-auto";
 import { BROKER_EVENT_TYPE as T } from "@/config/status";
@@ -54,6 +54,13 @@ export async function POST(req: Request) {
   }
 
   const { subject, from, body: text, messageId, receivedAt } = parsed.data;
+
+  // รหัสยืนยัน / เปลี่ยนรหัสผ่าน CRM — ทิ้งก่อนเก็บหรือแจ้งเตือนอะไร (เหตุผลที่ isAccountSecurityEmail)
+  // ตอบ 200 ให้บอทขยับไปฉบับถัดไป ถ้าตอบ 4xx บอทก็ข้ามเหมือนกันแต่ log จะดูเหมือนมีอะไรพัง
+  if (isAccountSecurityEmail(subject)) {
+    return NextResponse.json({ ok: true, created: false, type: "IGNORED", tradingAccount: null, autoApproved: 0 });
+  }
+
   const when = receivedAt ? new Date(receivedAt) : new Date();
   const email = parseBrokerEmail({ subject, body: text, receivedAt: when });
 

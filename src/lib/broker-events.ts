@@ -92,6 +92,19 @@ function trimQuoted(text: string): string {
   return cut > 0 ? text.slice(0, cut) : text;
 }
 
+/**
+ * อีเมลความปลอดภัยของบัญชี CRM ที่ Wisdom (รหัสยืนยัน / OTP / รหัสผ่าน) — ไม่ใช่เหตุการณ์ของลูกค้า
+ *
+ * กล่อง notposukan09 ผูกกับบัญชี CRM ด้วย อีเมลพวกนี้จึงมาปนกับอีเมลแจ้งเตือนลูกค้า
+ * ห้ามเก็บ: rawText จะพารหัสไปโชว์ให้แอดมินทุกคนเห็น และตัวเลขในรหัสถูกเดาเป็นเลขบัญชีเทรด
+ * ดูแค่หัวข้อ — อีเมลแจ้งเตือนลูกค้าทั้ง 4 แบบไม่มีคำพวกนี้ในหัวข้อ (เทสต์คุมไว้)
+ */
+const ACCOUNT_SECURITY = /รหัสยืนยัน|รหัสผ่าน|\bOTP\b|\bverif(y|ication)\b|\bpassword\b|\bpasscode\b/i;
+
+export function isAccountSecurityEmail(subject: string): boolean {
+  return ACCOUNT_SECURITY.test(subject || "");
+}
+
 export function classify(subject: string, body: string): BrokerEventType {
   // หัวข้อชี้ชัดกว่าเนื้อ — เนื้ออีเมลมักมีคำอื่นปนจนสับสน
   for (const [type, re] of CLASSIFIERS) if (re.test(subject)) return type;
