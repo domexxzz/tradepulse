@@ -6,6 +6,7 @@ import {
 } from "@/lib/lifecycle";
 import { revokeTradingViewAccess, tvAutoGrantEnabled, bridgeQueueDepth } from "@/lib/tradingview";
 import { telegramGroupManaged } from "@/lib/telegram";
+import { sendTelegramInviteEmailWithReason } from "@/lib/telegram-invite";
 import { sendAdminAlertThrottled } from "@/lib/alert-throttle";
 import { ACTIVE_STATUSES } from "@/lib/subscription";
 
@@ -349,6 +350,23 @@ async function retryPendingRevokes(
 }
 
 /**
+ * ได้ลิงก์ย้อนหลังแล้วส่งให้ลูกค้าทันที
+ *
+ * ใบเสร็จออกไปก่อนแล้วโดยไม่มีลิงก์ ถ้าไม่ส่งตรงนี้ ลิงก์จะนอนอยู่ในระบบ
+ * จนถึงรอบกวาดรายวัน ลูกค้าที่จ่ายเงินแล้วจึงรอข้ามคืนโดยไม่รู้ว่าลิงก์พร้อมแล้ว
+ *
+ * ล้มแล้วไม่ต้องทำอะไรต่อ — notifiedAt ยังว่างอยู่ รอบรายวันจะส่งซ้ำให้เอง
+ */
+async function emailBackfilledInvite(userId: string): Promise<void> {
+  try {
+    const result = await sendTelegramInviteEmailWithReason(userId);
+    if (result !== "sent") console.error("reconcile: invite email not sent", userId, result);
+  } catch (e) {
+    console.error("reconcile: invite email failed", userId, e);
+  }
+}
+
+/**
  * ลิงก์เชิญ Telegram ที่ยังไม่ได้สร้าง — เกิดเมื่อ Telegram ล่มตอนเปิดสิทธิ์
  * ลูกค้าจ่ายเงินแล้วแต่ไม่มีลิงก์เข้ากลุ่ม จึงต้องตามสร้างให้
  */
@@ -384,10 +402,11 @@ async function backfillTelegramInvites(cutoff: Date): Promise<{ created: number;
        */
       const after = await prisma.telegramGrant.findUnique({
         where: { id: grant.id },
-        select: { inviteLink: true },
+        select: { inviteLink: true, notifiedAt: true },
       });
       if (after?.inviteLink) {
         created += 1;
+        if (!after.notifiedAt) await emailBackfilledInvite(grant.userId);
         continue;
       }
 
@@ -405,7 +424,9 @@ async function backfillTelegramInvites(cutoff: Date): Promise<{ created: number;
         where: {
           userId: grant.userId,
           id: { not: grant.id },
-          OR: [{ status: "ADDED" }, { inviteLink: { not: null } }],
+          // ต้องเป็นใบที่ยังใช้งานได้จริง — ใบที่ถูกนำออกตอนหมดอายุ (REMOVED) ยังเก็บ
+          // ลิงก์เก่าไว้ ถ้านับด้วย ใบใหม่ของคนที่ต่ออายุจะถูกปิดทิ้งและไม่ได้ลิงก์อีกเลย
+          OR: [{ status: "ADDED" }, { status: "PENDING", inviteLink: { not: null } }],
         },
         select: { id: true },
       });

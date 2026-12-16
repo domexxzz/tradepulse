@@ -18,7 +18,11 @@ const tgFindUnique = vi.fn();
 const tgFindFirst = vi.fn();
 const tgUpdate = vi.fn();
 const ensureTelegramInvite = vi.fn();
+const sendInviteEmail = vi.fn();
 
+vi.mock("@/lib/telegram-invite", () => ({
+  sendTelegramInviteEmailWithReason: (...a: unknown[]) => sendInviteEmail(...a),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     accessGrant: {
@@ -58,6 +62,7 @@ beforeEach(() => {
   tgFindFirst.mockResolvedValue(null);
   tgUpdate.mockResolvedValue({});
   ensureTelegramInvite.mockResolvedValue(undefined);
+  sendInviteEmail.mockResolvedValue("sent");
 });
 
 describe("เติมลิงก์เชิญย้อนหลัง", () => {
@@ -103,5 +108,61 @@ describe("เติมลิงก์เชิญย้อนหลัง", () =
 
     expect(res.invitesStale).toBe(0);
     expect(tgUpdate).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ใบที่ถูกนำออกตอนหมดอายุยังเก็บลิงก์เก่าไว้ ถ้านับว่า "มีใบอื่นคุมอยู่"
+   * ใบใหม่ของคนที่ต่ออายุจะถูกปิดทิ้ง แล้วไม่มีวันได้ลิงก์อีกเลย
+   */
+  it("ใบเก่าที่ถูกนำออกไปแล้ว ไม่นับว่าคุมแทนใบใหม่ได้", async () => {
+    tgFindUnique.mockResolvedValue({ inviteLink: null });
+
+    await runReconcile();
+
+    const { where } = tgFindFirst.mock.calls[0]![0] as { where: { OR: { status: unknown }[] } };
+    expect(where.OR).toEqual([
+      { status: "ADDED" },
+      { status: "PENDING", inviteLink: { not: null } },
+    ]);
+  });
+});
+
+describe("ได้ลิงก์ย้อนหลังแล้วต้องถึงมือลูกค้าทันที", () => {
+  it("สร้างลิงก์สำเร็จ = ส่งอีเมลเลย ไม่ต้องรอรอบกวาดรายวัน", async () => {
+    tgFindUnique.mockResolvedValue({ inviteLink: "https://t.me/+abc", notifiedAt: null });
+
+    await runReconcile();
+
+    expect(sendInviteEmail).toHaveBeenCalledExactlyOnceWith("u1");
+  });
+
+  it("ลิงก์ไปกับอีเมลฉบับอื่นแล้ว = ไม่ส่งซ้ำ", async () => {
+    tgFindUnique.mockResolvedValue({ inviteLink: "https://t.me/+abc", notifiedAt: new Date() });
+
+    await runReconcile();
+
+    expect(sendInviteEmail).not.toHaveBeenCalled();
+  });
+
+  it("ยังไม่ได้ลิงก์ = ไม่มีอะไรให้ส่ง", async () => {
+    tgFindUnique.mockResolvedValue({ inviteLink: null });
+
+    await runReconcile();
+
+    expect(sendInviteEmail).not.toHaveBeenCalled();
+  });
+
+  it("อีเมลล้มของคนแรก = คนถัดไปยังต้องได้ และลิงก์ยังนับว่าสร้างแล้ว", async () => {
+    tgFindMany.mockResolvedValue([
+      { id: "t1", userId: "u1" },
+      { id: "t2", userId: "u2" },
+    ]);
+    tgFindUnique.mockResolvedValue({ inviteLink: "https://t.me/+abc", notifiedAt: null });
+    sendInviteEmail.mockRejectedValueOnce(new Error("mail down"));
+
+    const res = await runReconcile();
+
+    expect(sendInviteEmail).toHaveBeenCalledWith("u2");
+    expect(res.invitesCreated).toBe(2);
   });
 });

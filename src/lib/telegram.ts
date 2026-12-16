@@ -225,17 +225,62 @@ export const telegramGroupManaged = Boolean(TOKEN && CHAT_ID);
 /** ลิงก์เชิญมีอายุกี่วันก่อนหมดอายุไปเอง — ฝั่ง lifecycle ต้องรู้ด้วย เพื่อไม่ส่งลิงก์ที่ตายแล้วให้ลูกค้า */
 export const INVITE_DAYS = 7;
 
-async function callApi<T>(method: string, body: Record<string, unknown>): Promise<T> {
+/** รหัสที่แปลว่า "ยังต่อไม่ติด" — คำสั่งยังไม่ถูกส่งออกไป ยิงซ้ำได้ปลอดภัย */
+const NOT_CONNECTED_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNREFUSED",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/**
+ * ต่อไม่ติดตั้งแต่แรก หรือหลุดหลังส่งไปแล้ว
+ *
+ * สองอย่างนี้ต้องแยกกัน: สายหลุดกลางทาง (ECONNRESET) หรือหมดเวลารอคำตอบ
+ * แปลว่า Telegram อาจทำตามคำสั่งไปแล้ว ยิงซ้ำจึงเสี่ยงทำสองรอบ
+ */
+function neverConnected(e: unknown): boolean {
+  const cause =
+    e instanceof Error ? (e.cause as { code?: unknown; syscall?: unknown } | undefined) : undefined;
+  // ETIMEDOUT เกิดตอนอ่าน/เขียนบนสายที่ต่อติดแล้วได้ด้วย — แบบนั้นคำสั่งอาจไปถึงแล้ว
+  if (cause?.syscall === "read" || cause?.syscall === "write") return false;
+  return typeof cause?.code === "string" && NOT_CONNECTED_CODES.has(cause.code);
+}
+
+/**
+ * เวลารวมทุกครั้งที่ลอง ไม่ใช่ต่อครั้ง
+ *
+ * หน้าอนุมัติสลิปและ webhook รอคำสั่งนี้อยู่ ถ้าให้เวลาใหม่ทุกครั้งที่ยิงซ้ำ
+ * วันที่ Telegram ล่มจริงแอดมินจะเจอหน้าค้างเป็นครึ่งนาทีต่อลูกค้าหนึ่งคน
+ */
+const CALL_BUDGET_MS = 12_000;
+
+async function callApi<T>(
+  method: string,
+  body: Record<string, unknown>,
+  attempt = 1,
+  // ปลายทางค้างไม่ตอบ ต้องตัดทิ้ง ไม่งั้นฟังก์ชันค้างจนหมดเวลา
+  signal = AbortSignal.timeout(CALL_BUDGET_MS)
+): Promise<T> {
   if (!TOKEN) throw new Error("ยังไม่ได้ตั้ง TELEGRAM_BOT_TOKEN");
 
-  const res = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
-    method: "POST",
-    // ปลายทางค้างไม่ตอบ ต้องตัดทิ้ง ไม่งั้นฟังก์ชันค้างจนหมดเวลา
-    signal: AbortSignal.timeout(10_000),
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+      method: "POST",
+      signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch (e) {
+    if (attempt >= SEND_ATTEMPTS || !neverConnected(e)) throw e;
+    await new Promise((r) => setTimeout(r, attempt * 400));
+    return callApi<T>(method, body, attempt + 1, signal);
+  }
   const data = await res.json();
   if (!data.ok) throw new Error(`Telegram ${method}: ${data.description ?? "unknown"}`);
   return data.result as T;
