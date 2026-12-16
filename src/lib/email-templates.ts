@@ -314,7 +314,17 @@ export function expiredEmail(input: { name?: string | null; planName: string }):
 }
 
 /** ลิงก์ตั้งรหัสผ่านใหม่ */
-export function passwordResetEmail(input: { name?: string | null; url: string; minutes: number }): EmailContent {
+export function passwordResetEmail(input: {
+  name?: string | null;
+  url: string;
+  minutes: number;
+  /** บัญชีนี้เคยตั้งรหัสผ่านไว้แล้วไหม — คนที่ยังไม่เคยมี อ่าน "รหัสผ่านเดิมยังใช้ได้" แล้วงง */
+  hadPassword?: boolean;
+}): EmailContent {
+  const tail =
+    input.hadPassword === false
+      ? "ถ้าคุณไม่ได้เป็นคนขอ ไม่ต้องทำอะไรครับ บัญชีนี้ยังเข้าใช้งานไม่ได้จนกว่าจะตั้งรหัสผ่าน"
+      : "ถ้าคุณไม่ได้เป็นคนขอ ไม่ต้องทำอะไรครับ รหัสผ่านเดิมยังใช้ได้ตามปกติ";
   return {
     subject: `ตั้งรหัสผ่านใหม่ — ${site.name}`,
     html: shell(
@@ -322,10 +332,10 @@ export function passwordResetEmail(input: { name?: string | null; url: string; m
        <p style="margin:0 0 20px;">มีคำขอตั้งรหัสผ่านใหม่สำหรับบัญชีนี้ กดปุ่มด้านล่างเพื่อตั้งรหัสผ่านใหม่</p>
        ${button(input.url, "ตั้งรหัสผ่านใหม่")}
        <p style="margin:0 0 8px;color:${MUTED};font-size:13px;">ลิงก์นี้ใช้ได้ ${input.minutes} นาที และใช้ได้ครั้งเดียว</p>
-       <p style="margin:0;color:${MUTED};font-size:13px;">ถ้าคุณไม่ได้เป็นคนขอ ไม่ต้องทำอะไรครับ รหัสผ่านเดิมยังใช้ได้ตามปกติ</p>`,
+       <p style="margin:0;color:${MUTED};font-size:13px;">${tail}</p>`,
       "ลิงก์ตั้งรหัสผ่านใหม่"
     ),
-    text: `${hi(input.name)}\n\nตั้งรหัสผ่านใหม่ที่ลิงก์นี้ (ใช้ได้ ${input.minutes} นาที):\n${input.url}\n\nถ้าไม่ได้เป็นคนขอ ไม่ต้องทำอะไรครับ`,
+    text: `${hi(input.name)}\n\nตั้งรหัสผ่านใหม่ที่ลิงก์นี้ (ใช้ได้ ${input.minutes} นาที):\n${input.url}\n\n${tail}`,
   };
 }
 
