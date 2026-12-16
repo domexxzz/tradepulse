@@ -94,6 +94,11 @@ export interface ReconcileResult {
   revokedNames: string[];
   /** ชื่อที่ไม่ถอนเพราะยังมีสมาชิกที่จ่ายเงินใช้อยู่ — แสดงเสมอ ปกติควรว่าง */
   revokeBlockedSameName: string[];
+  /**
+   * แถวที่ล้มเหลวมาแล้วแต่ไม่มีเวลาที่สั่ง แล้วถูกซ่อมให้กลับเข้าคิว
+   * ปกติควรเป็น 0 — ถ้าไม่ใช่ แปลว่ามีเส้นทางไหนสั่งบอทโดยไม่จดเวลา
+   */
+  unstampedHealed: number;
   /** ลิงก์เชิญ Telegram ที่สร้างย้อนหลังให้ — นับเฉพาะที่ได้ลิงก์จริง */
   invitesCreated: number;
   /** ใบเก่าที่ไม่มีลิงก์และมีใบใหม่คุมอยู่แล้ว — ปิดทิ้งไปกี่ใบ ปกติควรเป็น 0 */
@@ -119,6 +124,39 @@ export interface ReconcileResult {
  * เงื่อนไข "แพ็กเกจยังใช้งานอยู่" สำคัญมาก — ไม่งั้นคิวเก่าของคนที่หมดอายุไปแล้ว
  * จะถูกปลุกขึ้นมาให้สิทธิ์ใหม่เรื่อย ๆ
  */
+/**
+ * ซ่อมแถวที่อยู่ใน "สภาพที่เป็นไปไม่ได้" — ล้มเหลวมาแล้วแต่ไม่มีเวลาที่สั่ง
+ *
+ * failCount จะขึ้นได้ก็ต่อเมื่อเคยสั่งบอทไปแล้ว การมี failCount สูงพร้อมกับ
+ * lastDispatchedAt เป็น null จึงแปลว่ามีเส้นทางไหนสักเส้นสั่งบอทโดยไม่จดเวลา
+ *
+ * ผลคือแถวนั้นหลุดจากทั้งสองเงื่อนไขของ withinFailBudget พร้อมกัน — failCount
+ * เต็มเพดาน และ null ไม่เคย "น้อยกว่า" เวลาใดใน Prisma — กลายเป็นแถวที่ไม่มีวัน
+ * ถูกหยิบไปลองใหม่อีกเลย ไม่ใช่ "พักไว้" แต่คือหายไปเงียบ ๆ
+ *
+ * เจอจริง 16 ธ.ค. 69: คิวถอนสิทธิ์ 23 รายมี failCount 45-46 แต่ lastDispatchedAt
+ * เป็น null ทั้งหมด (ต้นเหตุคือ expireSubscription สั่งบอทแล้วไม่จด — แก้แล้ว)
+ * คนที่หมดอายุไปนานแล้วจึงยังใช้อินดิเคเตอร์ได้ฟรีแบบไม่มีกำหนด
+ *
+ * ซ่อมด้วยการจดเวลาย้อนหลังให้พ้นรอบลองประจำวันไปแล้ว แถวจะกลับเข้าคิวปกติ
+ * รอบนี้เลย แล้วหลังจากนั้นก็เดินตามจังหวะวันละครั้งเหมือนแถวอื่น
+ *
+ * แยกเป็นขั้นของตัวเองและคืนจำนวนออกไป เพื่อให้ "มีแถวพังอยู่กี่แถว" เห็นได้
+ * จากผลลัพธ์ของ cron ถ้ามีเส้นทางไหนกลับมาลืมจดอีก ตัวเลขนี้จะไม่เป็นศูนย์
+ */
+async function healUnstampedFailures(): Promise<number> {
+  const backdated = new Date(Date.now() - GIVE_UP_RETRY_HOURS * 3_600_000 - 60_000);
+  const res = await prisma.accessGrant.updateMany({
+    where: {
+      status: { in: ["PENDING", "PENDING_REVOKE"] },
+      failCount: { gte: MAX_FAILS },
+      lastDispatchedAt: null,
+    },
+    data: { lastDispatchedAt: backdated },
+  });
+  return res.count;
+}
+
 async function retryPendingGrants(cutoff: Date, waitMinutes: number): Promise<number> {
   const redispatchCutoff = new Date(Date.now() - waitMinutes * 60_000);
   const notInFlight = {
@@ -492,6 +530,7 @@ export async function runReconcile(): Promise<ReconcileResult> {
   const empty: ReconcileResult = {
     grantsRetried: 0,
     revokesRetried: 0,
+    unstampedHealed: 0,
     invitesCreated: 0,
     invitesStale: 0,
     waitingForUsername: 0,
@@ -528,6 +567,15 @@ export async function runReconcile(): Promise<ReconcileResult> {
     return { grants: 0, telegram: 0, members: [] as string[] };
   });
 
+  /**
+   * ซ่อมแถวที่ "ล้มเหลวแล้วแต่ไม่มีเวลาที่สั่ง" ก่อนขั้นสั่งซ้ำในรอบเดียวกัน
+   * ไม่งั้นแถวที่เพิ่งซ่อมจะต้องรอ cron รอบถัดไปโดยไม่จำเป็น
+   */
+  const unstampedHealed = await healUnstampedFailures().catch((e) => {
+    console.error("reconcile: unstamped heal step failed", e);
+    return 0;
+  });
+
   const [grantsRetried, revokeRun, invites, waitingForUsername] = await Promise.all([
     retryPendingGrants(cutoff, waitMinutes).catch((e) => {
       console.error("reconcile: grants step failed", e);
@@ -561,6 +609,7 @@ export async function runReconcile(): Promise<ReconcileResult> {
   return {
     grantsRetried,
     revokesRetried: revokeRun.done,
+    unstampedHealed,
     /**
      * แสดงเสมอ ถึงจะว่างก็ตาม
      *
