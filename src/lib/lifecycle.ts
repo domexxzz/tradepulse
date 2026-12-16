@@ -696,12 +696,26 @@ export async function expireSubscription(sub: Subscription): Promise<void> {
     // ถอนสำเร็จทันทีค่อยปิดคิว — ถ้าบอทแค่รับงานเข้าคิว ยังต้องรอ callback ยืนยัน
     const done = auto.ok && !("queued" in auto && auto.queued);
 
+    /**
+     * สั่งบอทไปแล้วต้องจดเวลา เหมือนที่ฝั่งให้สิทธิ์ทำมาตั้งแต่ 30 ก.ย. 69
+     *
+     * ไม่จด = แถวนี้เป็น "ยังไม่เคยสั่ง" ตลอดกาล พอ callback ของบอทเด้งมาบวก
+     * failCount จนเต็มเพดาน มันจะหลุดจากทั้งสองเงื่อนไขของ withinFailBudget
+     * แล้วไม่มีใครหยิบไปลองใหม่อีกเลย (เจอจริง 16 ธ.ค. 69 — ค้าง 23 ราย
+     * failCount ขึ้นไปถึง 46 โดยไม่มีใครเห็น)
+     *
+     * จดเฉพาะตอนที่ยิงไปจริง ๆ — ถ้าไม่มีบอทหรือไม่มีชื่อ TradingView ก็ไม่ได้สั่ง
+     * ปล่อยให้เป็น null ถูกแล้ว reconcile จะได้หยิบไปสั่งให้รอบหน้า
+     */
+    const sentToBot = tvAutoGrantEnabled && !!user?.tradingViewUsername;
+
     await prisma.accessGrant.updateMany({
       where: { userId: sub.userId, status: { in: ["PENDING", "GRANTED"] } },
       data: done
         ? { status: "REVOKED", revokedAt: now, note: "ถอนสิทธิ์อัตโนมัติ (หมดอายุ)" }
         : {
             status: "PENDING_REVOKE",
+            ...(sentToBot ? { lastDispatchedAt: now } : {}),
             note: auto.ok
               ? "หมดอายุ — ส่งคำสั่งถอนให้บอทแล้ว รอผลยืนยัน"
               : "หมดอายุ — รอแอดมินถอนสิทธิ์บน TradingView",
