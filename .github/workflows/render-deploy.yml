@@ -1,0 +1,150 @@
+# สั่ง Render deploy เองหลัง CI ผ่าน — เพราะ auto-deploy ของ Render ใช้ไม่ได้
+#
+# ทำไมต้องมี: GitHub App ของ Render มองไม่เห็นรีโป `tradepulse` อีกแล้ว (พบ 17 ธ.ค. 2569)
+# คอมมิตตั้งแต่ 36bd463 (20 พ.ย.) ไม่มี check-suite ของแอป `render` เลยสักตัว
+# ผลคือ merge เข้า main แล้วเว็บไม่ขึ้น ค้างอยู่ที่ 50e9d81 (3 พ.ย.) ถึง 44 วัน
+# โดยไม่มีใครรู้ — ไล่บั๊กที่แก้ไปแล้วแต่ไม่เคยขึ้นเว็บกันหลายรอบ
+#
+# ตัวนี้ไม่ได้ซ่อม GitHub App (ต้องให้เจ้าของบัญชีไปเพิ่มรีโปที่
+# github.com/settings/installations → Render → Configure) แต่ทำให้ deploy เดินต่อได้
+# ด้วย Render API ซึ่งใช้ token ของเราเอง ไม่ต้องพึ่ง webhook ของ GitHub App
+#
+# ต้องตั้ง repo secret: RENDER_API_KEY (คีย์เดียวกับที่เก็บไว้ที่ C:\Users\DomeCB\.qvx-migrate\render.key)
+name: render-deploy
+
+on:
+  # รอให้ CI ของคอมมิตนั้นผ่านก่อน ไม่งั้นจะ deploy โค้ดที่เทสต์ไม่ผ่านขึ้น production
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  # กดสั่งเองได้จากหน้า Actions เผื่อ workflow_run ไม่ยิง หรืออยาก deploy ซ้ำ
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "คอมมิตที่จะ deploy (เว้นว่าง = HEAD ของ main)"
+        required: false
+
+# อย่าให้สอง deploy ชนกัน แต่ห้ามยกเลิกตัวที่กำลังขึ้นอยู่ — ตัดกลางคันเว็บอาจค้างครึ่งทาง
+concurrency:
+  group: render-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # workflow_run ยิงทุกครั้งที่ CI จบ ไม่ว่าจะผ่านหรือไม่ผ่าน จึงต้องกรองเองตรงนี้
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      # ไม่ใช่ความลับ ใช้อะไรไม่ได้ถ้าไม่มี RENDER_API_KEY — เก็บไว้ในไฟล์ให้เห็นชัดว่าทำกับ service ไหน
+      SERVICE_ID: srv-dbbjquks728c738mf2f0
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+
+    steps:
+      - name: เช็กว่ามีคีย์ก่อน
+        run: |
+          if [ -z "${RENDER_API_KEY}" ]; then
+            echo "ไม่มี repo secret RENDER_API_KEY — ตั้งก่อนด้วย: gh secret set RENDER_API_KEY"
+            exit 1
+          fi
+
+      - name: หาคอมมิตที่จะ deploy
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_RUN: ${{ github.event.workflow_run.head_sha }}
+          FROM_INPUT: ${{ inputs.commit }}
+        run: |
+          sha="${FROM_INPUT:-$FROM_RUN}"
+          if [ -z "$sha" ]; then
+            sha=$(gh api repos/${{ github.repository }}/commits/main -q .sha)
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "จะ deploy: $sha"
+
+      - name: เว็บรันคอมมิตนี้อยู่แล้วหรือยัง
+        id: live
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          # ถ้า GitHub App ของ Render กลับมาเองเมื่อไร Render จะ deploy ของมันเอง
+          # ด่านนี้กันไม่ให้ deploy ซ้ำคอมมิตเดิมโดยเปล่าประโยชน์
+          live=$(curl -sS -m 30 -H "Authorization: Bearer ${RENDER_API_KEY}" \
+            "https://api.render.com/v1/services/${SERVICE_ID}/deploys?limit=20" \
+            | jq -r '[.[] | .deploy | select(.status=="live")] | first | .commit.id // ""')
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+          if [ "$live" = "$SHA" ]; then
+            echo "เว็บรัน $SHA อยู่แล้ว ไม่ต้อง deploy ซ้ำ"
+            echo "skip=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "เว็บรันอยู่ที่ ${live:-ไม่รู้} — จะสั่ง deploy $SHA"
+            echo "skip=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: สั่ง deploy
+        id: start
+        if: steps.live.outputs.skip == 'no'
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          body=$(curl -sS -m 60 -X POST \
+            -H "Authorization: Bearer ${RENDER_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "{\"clearCache\":\"do_not_clear\",\"commitId\":\"${SHA}\"}" \
+            "https://api.render.com/v1/services/${SERVICE_ID}/deploys")
+          id=$(echo "$body" | jq -r '.id // ""')
+          if [ -z "$id" ]; then
+            echo "สั่ง deploy ไม่สำเร็จ — คำตอบจาก Render:"
+            echo "$body" | head -c 500
+            exit 1
+          fi
+          echo "deploy=$id" >> "$GITHUB_OUTPUT"
+          echo "deploy id: $id"
+
+      - name: รอจน deploy ขึ้นจริง
+        if: steps.live.outputs.skip == 'no'
+        env:
+          DEPLOY_ID: ${{ steps.start.outputs.deploy }}
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          # build บน Render รอบหนึ่งกินเวลา ~5-8 นาที เผื่อไว้ 25 นาที
+          # ต้องรอจริง ไม่ใช่สั่งแล้วจบ — ไม่งั้น job เขียวทั้งที่ build ล้ม แล้วเราก็เชื่อผิดอีกรอบ
+          for i in $(seq 1 100); do
+            status=$(curl -sS -m 30 -H "Authorization: Bearer ${RENDER_API_KEY}" \
+              "https://api.render.com/v1/services/${SERVICE_ID}/deploys/${DEPLOY_ID}" \
+              | jq -r '.status // "unknown"')
+            echo "[$i] $status"
+            case "$status" in
+              live)
+                echo "ขึ้นแล้ว: $SHA"
+                exit 0
+                ;;
+              build_failed|update_failed|pre_deploy_failed|canceled|deactivated)
+                echo "deploy ล้มที่สถานะ $status — ดู log ที่ Render dashboard"
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+          echo "รอเกิน 25 นาทีแล้วยังไม่ live — ไปดูที่ Render dashboard"
+          exit 1
+
+      - name: ยืนยันว่าเว็บรันคอมมิตที่สั่งจริง
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          # ด่านสุดท้าย: ถามสถานะจริงอีกรอบ ไม่เชื่อแค่ว่า "สั่งไปแล้ว"
+          live=$(curl -sS -m 30 -H "Authorization: Bearer ${RENDER_API_KEY}" \
+            "https://api.render.com/v1/services/${SERVICE_ID}/deploys?limit=20" \
+            | jq -r '[.[] | .deploy | select(.status=="live")] | first | .commit.id // ""')
+          echo "เว็บรันอยู่ที่: ${live:-ไม่รู้}"
+          if [ "$live" != "$SHA" ]; then
+            echo "ไม่ตรงกับที่สั่ง ($SHA) — ถือว่ายังไม่ขึ้น"
+            exit 1
+          fi
+          echo "ตรงกับ main แล้ว"
