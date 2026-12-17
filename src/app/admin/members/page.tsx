@@ -4,6 +4,7 @@ import { plans } from "@/config/plans";
 import { isSubscriptionActive } from "@/lib/subscription";
 import { daysUntil, formatThaiDate } from "@/lib/date";
 import { adminActivateMembership, adminExpireMembership } from "@/lib/actions/admin";
+import { ActivateButton } from "@/components/admin/ActivateButton";
 import { SALE_CHANNELS } from "@/config/channels";
 import { Search } from "lucide-react";
 
@@ -144,10 +145,16 @@ export default async function MembersPage({
                         </select>
                         <select
                           name="channel"
-                          defaultValue="line"
-                          aria-label="ช่องทางที่ได้เงินมา"
+                          defaultValue=""
+                          required
+                          aria-label="ที่มาของสิทธิ์ (จ่ายเงินทางไหน หรือเติมพอร์ต)"
+                          title="ที่มาของสิทธิ์ — เลือกให้ตรง ไม่งั้นยอดขายจะเพี้ยน"
                           className="rounded-lg border border-border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-brand/50"
                         >
+                          {/* ไม่มีค่าตั้งต้น — ที่มาของสิทธิ์เป็นข้อมูลบัญชี เดาแทนคนไม่ได้ */}
+                          <option value="" disabled>
+                            — เลือกที่มาของสิทธิ์ —
+                          </option>
                           {SALE_CHANNELS.map((c) => (
                             <option key={c.id} value={c.id}>{c.label}</option>
                           ))}
@@ -159,9 +166,7 @@ export default async function MembersPage({
                           aria-label="ยอดเงินที่ได้รับจริง"
                           className="w-32 rounded-lg border border-border bg-surface-2 px-2 py-1 text-xs outline-none placeholder:text-muted focus:border-brand/50"
                         />
-                        <button className="rounded-full bg-up/15 px-3 py-1.5 text-xs font-medium text-up hover:bg-up/25">
-                          เปิด/ต่ออายุ
-                        </button>
+                        <ActivateButton />
                       </form>
                       {active && sub && (
                         <form action={adminExpireMembership}>

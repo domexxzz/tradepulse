@@ -36,3 +36,12 @@ export const channelLabel = (id: string) =>
 const NON_REVENUE_CHANNELS: readonly string[] = ["comp", "wisdom"];
 
 export const isRevenueChannel = (id: string) => !NON_REVENUE_CHANNELS.includes(id);
+
+/**
+ * เป็นช่องทางที่เรารู้จักจริงไหม — ใช้บังคับให้แอดมิน "เลือก" ไม่ใช่ปล่อยค่าเริ่มต้น
+ *
+ * ที่มาของสิทธิ์เป็นข้อมูลทางบัญชี ไม่ใช่ของตกแต่ง เดาแทนคนไม่ได้
+ * (เจอจริง 17 ธ.ค. 69 — หน้าเว็บตั้งค่าเริ่มต้นเป็น LINE OA ซึ่งนับเป็นรายได้
+ *  ลูกค้าเติมพอร์ตจึงถูกบันทึกเป็นยอดขายเต็มราคาป้ายโดยไม่มีเงินเข้าจริง)
+ */
+export const isSaleChannel = (id: string) => SALE_CHANNELS.some((c) => c.id === id);

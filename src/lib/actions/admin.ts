@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin";
 import { plans } from "@/config/plans";
-import { channelLabel, isRevenueChannel } from "@/config/channels";
+import { channelLabel, isRevenueChannel, isSaleChannel } from "@/config/channels";
 import {
   activateMembership,
   expireSubscriptionById,
@@ -262,13 +262,49 @@ export async function unlinkTelegram(formData: FormData) {
  * บันทึกยอดจริงและช่องทางไว้ด้วย ไม่งั้นรายได้รวมจะต่ำกว่าความจริง
  * และตอบไม่ได้ว่าช่องทางไหนขายดี — เลือก "แถมให้" เมื่อไม่คิดเงิน
  */
+/**
+ * กันกดซ้ำรัว ๆ — ภายในช่วงนี้ถือว่าเป็นคลิกเดิม ไม่ทบรอบใหม่ให้
+ *
+ * ปุ่ม "เปิด/ต่ออายุ" ทบอายุจากวันหมดอายุเดิมเสมอ (ตั้งใจ — ลูกค้าต่ออายุก่อนหมดจะได้ไม่เสียวัน)
+ * แต่ไม่มีอะไรกันการกดซ้ำเลย เพราะ providerRef ใส่ Date.now() ไว้ ทุกคลิกจึงเป็น
+ * "การจ่ายเงินครั้งใหม่" คนละใบ แล้วทบเดือนให้ทุกครั้ง
+ *
+ * เจอจริง 17 ธ.ค. 69: กดไปสิบกว่าครั้งเพราะหน้าเว็บไม่ตอบสนองทันที
+ * ลูกค้าได้สิทธิ์ยาวถึง 17 ต.ค. 2570 (เหลือ 304 วัน) แทนที่จะเป็นหนึ่งเดือน
+ * และถ้าช่องทางเป็นแบบนับรายได้ ก็บันทึกยอดขายปลอมเพิ่มทุกคลิกด้วย
+ */
+const ACTIVATE_DEDUPE_MS = 90_000;
+
 export async function adminActivateMembership(formData: FormData) {
   await requireAdmin();
   const userId = String(formData.get("userId") ?? "");
   const planCode = String(formData.get("planCode") ?? "");
-  const channel = String(formData.get("channel") ?? "transfer");
+  const channel = String(formData.get("channel") ?? "");
   const plan = plans.find((p) => p.id === planCode);
   if (!userId || !plan) return;
+
+  /**
+   * ต้องเลือกที่มาของสิทธิ์เสมอ ห้ามมีค่าตั้งต้นเงียบ ๆ
+   *
+   * ของเดิมหน้าเว็บตั้งค่าเริ่มต้นเป็น "LINE OA" ซึ่งเป็นช่องทางที่ "นับเป็นรายได้"
+   * แอดมินที่เปิดสิทธิ์ให้ลูกค้าเติมพอร์ตแล้วลืมเปลี่ยนช่อง จะได้ยอดขายปลอม
+   * เข้าระบบเต็มราคาป้ายทุกครั้ง ทั้งที่ไม่มีเงินเข้าเลยสักบาท
+   */
+  if (!isSaleChannel(channel)) return;
+
+  // กดซ้ำในช่วงสั้น ๆ = คลิกเดิม ไม่ทบให้อีกรอบ
+  const recent = await prisma.payment.findFirst({
+    where: {
+      userId,
+      providerRef: { startsWith: `manual_${userId}_` },
+      createdAt: { gte: new Date(Date.now() - ACTIVATE_DEDUPE_MS) },
+    },
+    select: { id: true },
+  });
+  if (recent) {
+    revalidatePath("/admin/members");
+    return;
+  }
 
   // ไม่กรอกยอด = ใช้ราคาป้ายของแพ็กเกจนั้น (กรณีปกติ) · แถมให้ = 0 เสมอ
   const raw = String(formData.get("amountTHB") ?? "").trim();
